@@ -1,15 +1,21 @@
-# LockerRoom Swap authentication source
+# LockerRoom Swap
 
-This repository currently contains only the Sites authentication adapter and its tests. The LockerRoom Swap Site already has a private, owner-only ChatGPT sign-in policy configured. Its Site auth client is provisioned; no provider credentials or environment variables are needed in this source.
+A private community board for passing along youth sports gear. This repository now contains the initial application source: mobile-friendly listings, filters, owner-scoped listing management, and one request per user per listing. It uses ChatGPT Sites authentication and Cloudflare D1; it has no third-party API calls or paid services.
 
-## Use in server routes
+## Current Sites state
 
-Import `requireChatGPTUser` from `src/sites-auth.js` and call it before any listing, message, profile, or image operation. For page handlers, return `result.response` when present; for API handlers pass `{ api: true }` and return its 401 response. Use `result.user.userId` as the account key and apply ownership checks to every record. Do not use email as a record key.
+The existing LockerRoom Swap Site has its ChatGPT auth client and a custom owner-only access policy. The Site has no published version yet. The app source is being prepared for review; it has not been deployed, and no D1 migration has been applied to a live database. While the Site remains owner-only, only the owner can sign in. Do not change the access audience or invite families until moderation, safe-contact, and privacy decisions are complete.
 
-The identity headers are trusted only behind the ChatGPT Sites authentication edge. Do not expose an unprotected Worker or reuse this adapter on Vercel or another host without an independently verified authentication layer. Never accept a user ID supplied in JSON, query parameters, or ordinary browser form fields.
+## Local verification
 
-The Sites policy is owner-only while the app is being built. Inviting additional external users or changing the audience is a separate Sites access decision. No production deployment or access-policy change is included in this source patch.
+Run `npm test` with Node.js 20 or newer. Tests cover login gating, request validation, cross-origin writes, body-size caps, parameterized filtering, listing ownership, duplicate trade requests, and request decisions.
 
-## Verify
+The Worker expects Cloudflare bindings named `DB` (D1) and `ASSETS` (static site assets). Apply `migrations/0001_init.sql` only to an isolated local D1 database during local development. Production binding setup and migration require a separate release step.
 
-Run `npm test` with Node.js 20 or newer. The tests cover authenticated and unauthenticated requests, missing and malformed claims, API denial, and safe sign-in return paths.
+## Safety and account boundaries
+
+- Sites inject the authenticated account ID and email into server request headers. The adapter trusts those values only behind the ChatGPT Sites authentication edge; do not expose the Worker through another host or direct unprotected route.
+- Every listing mutation is scoped to the authenticated owner ID. Every trade decision is scoped to a listing owned by the current user.
+- The UI asks for a broad city or region. Do not collect a child’s name, school, phone number, or home address.
+- Listing text is rendered with `textContent`; no user image upload or external image URL is accepted.
+- The first version supports interest requests only. It does not expose contact details or claim that a trade or payment was completed.
