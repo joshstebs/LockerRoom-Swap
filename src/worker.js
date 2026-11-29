@@ -52,6 +52,12 @@ async function handleApi(request, db, user) {
     if (request.method === "POST") return writeGuard(request) || createRequest(request, db, user);
     return methodNotAllowed("GET, POST");
   }
+  const messagesMatch = url.pathname.match(/^\/api\/requests\/([a-zA-Z0-9-]{1,64})\/messages$/);
+  if (messagesMatch) {
+    if (request.method === "GET") return listTradeMessages(db, user, messagesMatch[1]);
+    if (request.method === "POST") return writeGuard(request) || createTradeMessage(request, db, user, messagesMatch[1]);
+    return methodNotAllowed("GET, POST");
+  }
   const requestMatch = url.pathname.match(/^\/api\/requests\/([a-zA-Z0-9-]{1,64})$/);
   if (requestMatch) {
     if (request.method === "PATCH") return writeGuard(request) || updateRequest(request, db, user, requestMatch[1]);
@@ -138,6 +144,43 @@ async function createRequest(request, db, user) {
   await db.prepare("INSERT INTO trade_requests (id, listing_id, requester_id, status, message, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
     .bind(id, listingId, user.userId, message, now, now).run();
   return apiJson({ request: { id, listingId, status: "pending", createdAt: now } }, 201);
+}
+
+async function getAcceptedTrade(db, user, id) {
+  return db.prepare("SELECT r.id, r.requester_id AS requesterId, r.status, l.owner_id AS ownerId, l.title AS listingTitle FROM trade_requests r JOIN listings l ON l.id = r.listing_id WHERE r.id = ? AND (r.requester_id = ? OR l.owner_id = ?)")
+    .bind(id, user.userId, user.userId).first();
+}
+
+async function listTradeMessages(db, user, requestId) {
+  const trade = await getAcceptedTrade(db, user, requestId);
+  if (!trade) return apiError("Request not found", 404);
+  if (trade.status !== "accepted") return apiError("Chat is available after a request is accepted", 409);
+  const result = await db.prepare("SELECT id, body, created_at AS createdAt, CASE WHEN author_id = ? THEN 1 ELSE 0 END AS isMine FROM trade_messages WHERE request_id = ? ORDER BY created_at ASC LIMIT 200")
+    .bind(user.userId, requestId).all();
+  return apiJson({ messages: (result.results || []).map(message => ({ ...message, isMine: Boolean(message.isMine) })) });
+}
+
+async function createTradeMessage(request, db, user, requestId) {
+  const parsed = await readJson(request);
+  if (parsed.response) return parsed.response;
+  const body = cleanText(parsed.value?.body, 800);
+  if (!body) return apiError("Write a message up to 800 characters", 400);
+  if (containsContactDetails(body)) return apiError("Keep phone numbers, email addresses, and contact handles out of chat", 400);
+  const trade = await getAcceptedTrade(db, user, requestId);
+  if (!trade) return apiError("Request not found", 404);
+  if (trade.status !== "accepted") return apiError("Chat is available after a request is accepted", 409);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO trade_messages (id, request_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, requestId, user.userId, body, now).run();
+  return apiJson({ message: { id, body, createdAt: now, isMine: true } }, 201);
+}
+
+function containsContactDetails(text) {
+  const email = /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
+  const phone = /(?:^|\D)(?:\+?1[ .()-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]?\d{4}(?:\D|$)/;
+  const handle = /(?:^|\s)@[a-z0-9_]{3,}/i;
+  return email.test(text) || phone.test(text) || handle.test(text);
 }
 
 async function updateRequest(request, db, user, id) {

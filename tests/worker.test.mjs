@@ -152,3 +152,54 @@ test("serves authenticated assets with a restrictive browser policy", async () =
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
 });
+
+test("lists accepted trade messages only for a participant", async () => {
+  const db = database({ first: { id: "request-1", requesterId: "account-1", status: "accepted", ownerId: "account-2", listingTitle: "Skates" }, all: { results: [{ id: "message-1", body: "What size are the skates?", createdAt: "2026-01-01T12:00:00.000Z", isMine: true }] } });
+  const response = await worker.fetch(request("/api/requests/request-1/messages"), { DB: db });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { messages: [{ id: "message-1", body: "What size are the skates?", createdAt: "2026-01-01T12:00:00.000Z", isMine: true }] });
+  assert.deepEqual(db.calls[0].values, ["request-1", "account-1", "account-1"]);
+  assert.deepEqual(db.calls[1].values, ["account-1", "request-1"]);
+});
+
+test("hides accepted trade chat from nonparticipants", async () => {
+  const db = database({ first: null });
+  const response = await worker.fetch(request("/api/requests/request-1/messages", { userId: "account-outsider" }), { DB: db });
+  assert.equal(response.status, 404);
+  assert.equal(db.calls.length, 1);
+  assert.deepEqual(await response.json(), { error: "Request not found" });
+});
+
+test("does not expose chat before acceptance", async () => {
+  const db = database({ first: { id: "request-1", requesterId: "account-1", status: "pending", ownerId: "account-2" } });
+  const response = await worker.fetch(request("/api/requests/request-1/messages"), { DB: db });
+  assert.equal(response.status, 409);
+  assert.equal(db.calls.length, 1);
+});
+
+test("creates messages for accepted trade participants and scopes the author", async () => {
+  const db = database({ first: { id: "request-1", requesterId: "account-2", status: "accepted", ownerId: "account-1" } });
+  const response = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", body: { body: "Could we meet at the community centre?" } }), { DB: db });
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).message.body, "Could we meet at the community centre?");
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[1].sql, /INSERT INTO trade_messages/);
+  assert.deepEqual(db.calls[1].values.slice(1, 4), ["request-1", "account-1", "Could we meet at the community centre?"]);
+});
+
+test("rejects contact details and cross-origin chat writes", async () => {
+  const contactDb = database();
+  const contact = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", body: { body: "Email me at player@example.test" } }), { DB: contactDb });
+  assert.equal(contact.status, 400);
+  assert.equal(contactDb.calls.length, 0);
+
+  const phoneDb = database();
+  const phone = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", body: { body: "Call 519-555-0100" } }), { DB: phoneDb });
+  assert.equal(phone.status, 400);
+  assert.equal(phoneDb.calls.length, 0);
+
+  const originDb = database();
+  const origin = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", headers: { origin: "https://attacker.example" }, body: { body: "Hello" } }), { DB: originDb });
+  assert.equal(origin.status, 403);
+  assert.equal(originDb.calls.length, 0);
+});

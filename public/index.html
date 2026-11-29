@@ -75,5 +75,13 @@
     <p class="eyebrow">START A TRADE</p><h2 id="interest-title">Interested?</h2>
     <form id="interest-form"><input type="hidden" name="listingId"><label>Message<textarea name="message" maxlength="500" rows="4" placeholder="Ask a question or suggest a trade. Don’t share contact details here."></textarea></label><p id="interest-status" class="status" role="status"></p><div class="form-actions"><button class="button button-dark">Send request</button></div></form>
   </dialog>
+  <dialog id="messages-dialog" class="messages-dialog">
+    <form method="dialog" class="dialog-close"><button aria-label="Close conversation">×</button></form>
+    <p class="eyebrow">ACCEPTED TRADE</p><h2 id="messages-title">Conversation</h2>
+    <p class="form-note">Keep contact details, school names, and exact locations private. Coordinate any exchange with a trusted adult.</p>
+    <div id="messages-list" class="messages-list" aria-live="polite"></div>
+    <p id="messages-status" class="status" role="status" aria-live="polite"></p>
+    <form id="messages-form" class="messages-form"><label>Message<textarea name="body" maxlength="800" rows="3" required placeholder="Write a message. Don’t include phone numbers, email, or social handles."></textarea></label><div class="form-actions"><button class="button button-dark" type="submit">Send message</button><button id="messages-refresh" class="button button-outline" type="button">Refresh</button></div></form>
+  </dialog>
 </body>
 </html>

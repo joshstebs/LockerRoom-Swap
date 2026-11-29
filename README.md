@@ -8,9 +8,9 @@ The existing LockerRoom Swap Site has its ChatGPT auth client and a custom owner
 
 ## Local verification
 
-Run `npm test` with Node.js 20 or newer. Tests cover login gating, request validation, cross-origin writes, body-size caps, parameterized filtering, listing ownership, duplicate trade requests, and request decisions.
+Run `npm run verify` with Node.js 20 or newer. Tests cover login gating, request validation, cross-origin writes, body-size caps, parameterized filtering, listing ownership, duplicate trade requests, request decisions, and accepted-trade chat access.
 
-The Worker expects Cloudflare bindings named `DB` (D1) and `ASSETS` (static site assets). Apply `migrations/0001_init.sql` only to an isolated local D1 database during local development. Production binding setup and migration require a separate release step.
+The Worker expects Cloudflare bindings named `DB` (D1) and `ASSETS` (static site assets). Apply `migrations/0001_init.sql` and then `migrations/0002_accepted_trade_messages.sql` only to an isolated local D1 database during local development. Production binding setup and migrations require a separate release step.
 
 ## Safety and account boundaries
 
@@ -18,4 +18,4 @@ The Worker expects Cloudflare bindings named `DB` (D1) and `ASSETS` (static site
 - Every listing mutation is scoped to the authenticated owner ID. Every trade decision is scoped to a listing owned by the current user.
 - The UI asks for a broad city or region. Do not collect a child’s name, school, phone number, or home address.
 - Listing text is rendered with `textContent`; no user image upload or external image URL is accepted.
-- The first version supports interest requests only. It does not expose contact details or claim that a trade or payment was completed.
+- Accepted trade requests unlock a private in-app conversation for the requester and listing owner. Messages reject obvious email addresses, North American phone numbers, and social handles, but this is not a complete PII filter; users should still avoid sharing sensitive details. The app does not expose account contact details or claim that a trade or payment was completed.
