@@ -1,5 +1,5 @@
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, currentView: "browse", listings: [] };
+const state = { user: null, currentView: "browse", listings: [], editingId: null };
 const status = (selector, message, kind = "") => { const el = $(selector); if (el) { el.textContent = message; el.className = `status ${kind}`.trim(); } };
 
 async function api(path, options = {}) {
@@ -35,9 +35,14 @@ function makeListingCard(item, own = false) {
   const trade = document.createElement("strong"); trade.textContent = item.exchangeType === "For sale" ? `$${(Number(item.priceCents) / 100).toFixed(2)} CAD` : item.exchangeType;
   bottom.append(trade);
   if (own) {
+    const actions = document.createElement("div"); actions.className = "listing-actions";
+    const edit = document.createElement("button"); edit.type = "button"; edit.className = "text-action"; edit.textContent = "Edit";
+    edit.addEventListener("click", () => startEdit(item));
+    actions.append(edit);
     const archive = document.createElement("button"); archive.type = "button"; archive.className = "text-action"; archive.textContent = "Archive";
     archive.addEventListener("click", async () => { if (!confirm("Archive this listing? It will no longer appear on the board.")) return; try { await api(`/api/listings/${encodeURIComponent(item.id)}`, { method: "DELETE" }); status("#listing-form-status", "Listing archived.", "success"); await loadMyListings(); } catch (error) { status("#listing-form-status", error.message, "error"); } });
-    bottom.append(archive);
+    actions.append(archive);
+    bottom.append(actions);
   } else {
     const request = document.createElement("button"); request.type = "button"; request.className = "text-action"; request.textContent = "Ask about this item";
     request.addEventListener("click", () => { $("#interest-title").textContent = item.title; $("#interest-form [name=listingId]").value = item.id; $("#interest-dialog").showModal(); });
@@ -103,10 +108,34 @@ for (const button of document.querySelectorAll("[data-view]")) button.addEventLi
 $("#filters").addEventListener("submit", event => { event.preventDefault(); loadListings(); });
 $("#new-listing-shortcut").addEventListener("click", () => setView("mine"));
 $("#listing-form [name=exchangeType]").addEventListener("change", event => { const field = $("#price-field"); field.hidden = event.target.value !== "For sale"; $("#listing-form [name=price]").required = !field.hidden; });
+function resetListingForm() {
+  const form = $("#listing-form"); form.reset(); state.editingId = null;
+  $("#price-field").hidden = true; $("#listing-form [name=price]").required = false;
+  form.querySelector("button[type=submit]").textContent = "Publish listing";
+  $("#cancel-edit").hidden = true;
+}
+function startEdit(item) {
+  setView("mine"); state.editingId = item.id;
+  const form = $("#listing-form");
+  for (const key of ["title", "description", "sport", "itemType", "size", "condition", "exchangeType", "region"]) form.elements.namedItem(key).value = item[key] ?? "";
+  $("#price-field").hidden = item.exchangeType !== "For sale";
+  form.elements.namedItem("price").required = item.exchangeType === "For sale";
+  form.elements.namedItem("price").value = item.priceCents == null ? "" : (Number(item.priceCents) / 100).toFixed(2);
+  form.querySelector("button[type=submit]").textContent = "Save changes";
+  $("#cancel-edit").hidden = false;
+  status("#listing-form-status", "Editing your listing.");
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#cancel-edit").addEventListener("click", resetListingForm);
 $("#listing-form").addEventListener("submit", async event => {
-  event.preventDefault(); const form = event.currentTarget; const data = Object.fromEntries(new FormData(form));
-  try { await api("/api/listings", { method: "POST", body: JSON.stringify(data) }); form.reset(); $("#price-field").hidden = true; status("#listing-form-status", "Listing published.", "success"); await loadMyListings(); }
-  catch (error) { status("#listing-form-status", error.message, "error"); }
+  event.preventDefault(); const form = event.currentTarget; const button = form.querySelector("button[type=submit]");
+  const data = Object.fromEntries(new FormData(form)); const editing = state.editingId;
+  button.disabled = true;
+  try {
+    await api(editing ? `/api/listings/${encodeURIComponent(editing)}` : "/api/listings", { method: editing ? "PATCH" : "POST", body: JSON.stringify(data) });
+    resetListingForm(); status("#listing-form-status", editing ? "Listing updated." : "Listing published.", "success"); await loadMyListings();
+  } catch (error) { status("#listing-form-status", error.message, "error"); }
+  finally { button.disabled = false; }
 });
 $("#interest-form").addEventListener("submit", async event => {
   event.preventDefault(); const form = event.currentTarget; const data = Object.fromEntries(new FormData(form));
