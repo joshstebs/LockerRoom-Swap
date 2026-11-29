@@ -203,3 +203,24 @@ test("rejects contact details and cross-origin chat writes", async () => {
   assert.equal(origin.status, 403);
   assert.equal(originDb.calls.length, 0);
 });
+
+test("rejects message writes from a nonparticipant and declined-request chats", async () => {
+  const outsiderDb = database({ first: null });
+  const outsider = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", userId: "account-outsider", body: { body: "Hello" } }), { DB: outsiderDb });
+  assert.equal(outsider.status, 404);
+  assert.equal(outsiderDb.calls.length, 1);
+
+  const declinedDb = database({ first: { id: "request-1", requesterId: "account-1", status: "declined", ownerId: "account-2" } });
+  const declined = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", body: { body: "Hello" } }), { DB: declinedDb });
+  assert.equal(declined.status, 409);
+  assert.equal(declinedDb.calls.length, 1);
+});
+
+test("rejects empty and oversized chat messages before storage", async () => {
+  for (const body of ["  ", "x".repeat(801)]) {
+    const db = database();
+    const response = await worker.fetch(request("/api/requests/request-1/messages", { method: "POST", body: { body } }), { DB: db });
+    assert.equal(response.status, 400);
+    assert.equal(db.calls.length, 0);
+  }
+});
