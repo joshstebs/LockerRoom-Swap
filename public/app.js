@@ -1,5 +1,5 @@
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, currentView: "browse", listings: [], editingId: null };
+const state = { user: null, currentView: "browse", listings: [], editingId: null, chatRequestId: null };
 const status = (selector, message, kind = "") => { const el = $(selector); if (el) { el.textContent = message; el.className = `status ${kind}`.trim(); } };
 
 async function api(path, options = {}) {
@@ -90,6 +90,11 @@ async function loadRequests() {
       const message = document.createElement("p"); message.textContent = item.message;
       const meta = document.createElement("p"); meta.className = "request-meta"; meta.textContent = `${item.direction === "outgoing" ? "Sent by you" : "For your listing"} · ${item.status}`;
       card.append(title, message, meta);
+      if (item.status === "accepted") {
+        const openChat = document.createElement("button"); openChat.type = "button"; openChat.className = "button button-dark"; openChat.textContent = "Open chat";
+        openChat.addEventListener("click", () => openTradeChat(item));
+        card.append(openChat);
+      }
       if (item.direction === "incoming" && item.status === "pending") {
         const actions = document.createElement("div"); actions.className = "request-actions";
         for (const decision of ["accepted", "declined"]) {
@@ -103,6 +108,48 @@ async function loadRequests() {
     }
   } catch (error) { status("#requests-status", error.message, "error"); }
 }
+
+async function openTradeChat(item) {
+  state.chatRequestId = item.id;
+  $("#messages-title").textContent = `Chat · ${item.listingTitle}`;
+  $("#messages-list").replaceChildren();
+  status("#messages-status", "Loading conversation…");
+  $("#messages-dialog").showModal();
+  await loadTradeMessages();
+}
+
+async function loadTradeMessages() {
+  if (!state.chatRequestId) return;
+  try {
+    const data = await api(`/api/requests/${encodeURIComponent(state.chatRequestId)}/messages`);
+    const list = $("#messages-list"); list.replaceChildren();
+    if (!data.messages?.length) status("#messages-status", "Start the conversation. Keep school, location, and contact details private.");
+    else status("#messages-status", `${data.messages.length} message${data.messages.length === 1 ? "" : "s"}.`);
+    for (const item of data.messages || []) {
+      const message = document.createElement("article"); message.className = `chat-message${item.isMine ? " mine" : ""}`;
+      const label = document.createElement("span"); label.className = "chat-author"; label.textContent = item.isMine ? "You" : "Other participant";
+      const body = document.createElement("p"); body.textContent = item.body;
+      const time = document.createElement("time"); time.dateTime = item.createdAt; const date = new Date(item.createdAt); time.textContent = Number.isNaN(date.valueOf()) ? "" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+      message.append(label, body, time); list.append(message);
+    }
+    list.scrollTop = list.scrollHeight;
+  } catch (error) { status("#messages-status", error.message, "error"); }
+}
+
+$("#messages-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget; const button = form.querySelector("button[type=submit]");
+  const field = form.elements.namedItem("body"); const body = field.value.trim();
+  if (!body || !state.chatRequestId) return;
+  button.disabled = true;
+  try {
+    await api(`/api/requests/${encodeURIComponent(state.chatRequestId)}/messages`, { method: "POST", body: JSON.stringify({ body }) });
+    form.reset(); await loadTradeMessages();
+  } catch (error) { status("#messages-status", error.message, "error"); }
+  finally { button.disabled = false; }
+});
+$("#messages-refresh").addEventListener("click", loadTradeMessages);
+$("#messages-dialog").addEventListener("close", () => { state.chatRequestId = null; });
 
 for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => setView(button.dataset.view));
 $("#filters").addEventListener("submit", event => { event.preventDefault(); loadListings(); });
