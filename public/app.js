@@ -87,7 +87,7 @@ async function loadRequests() {
     for (const item of requests) {
       const card = document.createElement("article"); card.className = "request-card";
       const title = document.createElement("h3"); title.textContent = item.listingTitle;
-      const message = document.createElement("p"); message.textContent = item.message;
+      const message = document.createElement("p"); message.className = "request-message"; message.textContent = item.message;
       const meta = document.createElement("p"); meta.className = "request-meta"; meta.textContent = `${item.direction === "outgoing" ? "Sent by you" : "For your listing"} · ${item.status}`;
       card.append(title, message, meta);
       if (item.direction === "incoming" && item.status === "pending") {

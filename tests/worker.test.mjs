@@ -152,3 +152,35 @@ test("serves authenticated assets with a restrictive browser policy", async () =
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
 });
+
+test("keeps line breaks in listing descriptions and request messages", async () => {
+  const db = database({ first: { id: "listing-1", ownerId: "account-2", status: "active" }, firstResults: [{ id: "listing-1", ownerId: "account-2", status: "active" }, null] });
+  const listing = await worker.fetch(request("/api/listings", { method: "POST", body: validListing({ description: "Size 4.\r\nLaces replaced.\n\nNo cracks." }) }), { DB: db });
+  assert.equal(listing.status, 201);
+  assert.equal((await listing.json()).listing.description, "Size 4.\nLaces replaced.\n\nNo cracks.");
+
+  const sent = await worker.fetch(request("/api/requests", { method: "POST", body: { listingId: "listing-1", message: "Hi!\nWould you trade for size 5?" } }), { DB: db });
+  assert.equal(sent.status, 201);
+  assert.equal(db.calls.at(-1).values[3], "Hi!\nWould you trade for size 5?");
+});
+
+test("rejects other control characters and over-long messages instead of replacing them", async () => {
+  const bad = await worker.fetch(request("/api/listings", { method: "POST", body: validListing({ description: "bad\u0007bell" }) }), { DB: database() });
+  assert.equal(bad.status, 400);
+  const db = database();
+  const long = await worker.fetch(request("/api/requests", { method: "POST", body: { listingId: "listing-1", message: "x".repeat(501) } }), { DB: db });
+  assert.equal(long.status, 400);
+  assert.equal(db.calls.length, 0);
+});
+
+test("reports a concurrent duplicate trade request as a conflict", async () => {
+  const db = database({ firstResults: [{ id: "listing-1", ownerId: "account-2", status: "active" }, null] });
+  const prepare = db.prepare.bind(db);
+  db.prepare = sql => {
+    const statement = prepare(sql);
+    if (!sql.startsWith("INSERT INTO trade_requests")) return statement;
+    return { bind: () => ({ run: async () => { throw new Error("D1_ERROR: UNIQUE constraint failed: trade_requests.listing_id, trade_requests.requester_id"); } }) };
+  };
+  const response = await worker.fetch(request("/api/requests", { method: "POST", body: { listingId: "listing-1" } }), { DB: db });
+  assert.equal(response.status, 409);
+});

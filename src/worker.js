@@ -126,7 +126,10 @@ async function createRequest(request, db, user) {
   const parsed = await readJson(request);
   if (parsed.response) return parsed.response;
   const listingId = cleanText(parsed.value?.listingId, 64);
-  const message = cleanText(parsed.value?.message, 500) || "I'm interested in this item.";
+  const rawMessage = parsed.value?.message;
+  const blankMessage = rawMessage === undefined || rawMessage === null || (typeof rawMessage === "string" && !rawMessage.trim());
+  const message = blankMessage ? "I'm interested in this item." : cleanText(rawMessage, 500, { multiline: true });
+  if (!message) return apiError("Keep your message to 500 characters of plain text", 400);
   if (!listingId || !/^[a-zA-Z0-9-]+$/.test(listingId)) return apiError("Choose a valid listing", 400);
   const listing = await db.prepare("SELECT id, owner_id AS ownerId, status FROM listings WHERE id = ?").bind(listingId).first();
   if (!listing || listing.status !== "active") return apiError("Listing not found", 404);
@@ -135,8 +138,14 @@ async function createRequest(request, db, user) {
   if (existing) return apiError("You already sent a request for this listing", 409);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  await db.prepare("INSERT INTO trade_requests (id, listing_id, requester_id, status, message, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
-    .bind(id, listingId, user.userId, message, now, now).run();
+  try {
+    await db.prepare("INSERT INTO trade_requests (id, listing_id, requester_id, status, message, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
+      .bind(id, listingId, user.userId, message, now, now).run();
+  } catch (error) {
+    // Two submits can pass the duplicate check together; the UNIQUE index catches the second.
+    if (/UNIQUE constraint failed/i.test(String(error?.message))) return apiError("You already sent a request for this listing", 409);
+    throw error;
+  }
   return apiJson({ request: { id, listingId, status: "pending", createdAt: now } }, 201);
 }
 
@@ -154,7 +163,7 @@ async function updateRequest(request, db, user, id) {
 function validateListing(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Listing details are required" };
   const title = cleanText(input.title, 100);
-  const description = cleanText(input.description, 800) || "";
+  const description = cleanText(input.description, 800, { multiline: true }) || "";
   const sport = cleanText(input.sport, 30);
   const itemType = cleanText(input.itemType, 30);
   const size = cleanText(input.size, 20);
@@ -194,10 +203,12 @@ async function readJson(request) {
   try { return { value: JSON.parse(new TextDecoder().decode(bytes)) }; } catch { return { response: apiError("Invalid JSON", 400) }; }
 }
 
-function cleanText(value, max) {
+function cleanText(value, max, { multiline = false } = {}) {
   if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text || text.length > max || /[\u0000-\u001f\u007f]/.test(text)) return null;
+  // Textareas send line breaks (as \r\n from some browsers); keep them for multi-line fields.
+  const text = (multiline ? value.replace(/\r\n?/g, "\n") : value).trim();
+  const forbidden = multiline ? /[\u0000-\u0008\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  if (!text || text.length > max || forbidden.test(text)) return null;
   return text;
 }
 function apiJson(value, status = 200) { return securityHeaders(Response.json(value, { status, headers: { "Cache-Control": "no-store" } })); }
